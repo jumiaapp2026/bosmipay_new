@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bosmi STK Push Bot</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 2rem 1rem; background: #0f172a; color: #f8fafc; }
+    .card {
+      max-width: 600px;
+      margin: 0 auto;
+      background: #1e293b;
+      padding: 1.75rem;
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+    }
+    h1 { margin-top: 0; font-size: 1.4rem; }
+    label { display: block; margin-top: 1rem; font-size: 0.9rem; color: #cbd5e1; }
+    textarea, input {
+      width: 100%;
+      margin-top: 0.4rem;
+      padding: 0.7rem;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.95rem;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    button {
+      margin-top: 1.25rem;
+      width: 100%;
+      padding: 0.8rem;
+      border: none;
+      border-radius: 8px;
+      background: #22c55e;
+      color: #052e16;
+      font-weight: 700;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .results { margin-top: 1.5rem; display: flex; flex-direction: column; gap: 0.6rem; }
+    .item {
+      padding: 0.75rem;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      word-break: break-word;
+      background: #0f172a;
+      border-left: 4px solid #64748b;
+    }
+    .ok { border-left-color: #22c55e; }
+    .fail { border-left-color: #ef4444; }
+    .hint { font-size: 0.8rem; color: #94a3b8; margin-top: 0.25rem; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Bosmi STK Push Bot</h1>
+    <form id="stkForm">
+      <label for="phones">Phone Numbers</label>
+      <textarea id="phones" placeholder="0712345678&#10;0798765432" required></textarea>
+      <div class="hint">Enter one or more numbers separated by new lines, commas, or spaces (07XXXXXXXX / 01XXXXXXXX).</div>
+
+      <label for="amount">Amount (KES)</label>
+      <input id="amount" type="number" min="1" step="1" value="100" required />
+
+      <button type="submit" id="submitBtn">Send STK Push</button>
+    </form>
+
+    <div class="results" id="results"></div>
+  </div>
+
+  <script>
+    const form = document.getElementById("stkForm");
+    const submitBtn = document.getElementById("submitBtn");
+    const resultsEl = document.getElementById("results");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      resultsEl.innerHTML = "";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Sending...";
+
+      const phones = document.getElementById("phones").value;
+      const amount = Number(document.getElementById("amount").value);
+
+      try {
+        const res = await fetch("/api/stk-push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phones, amount }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        data.results.forEach((r) => {
+          const div = document.createElement("div");
+          div.className = `item ${r.ok ? "ok" : "fail"}`;
+          const detail = r.error
+            ? r.error
+            : JSON.stringify(r.response);
+          div.innerHTML = `<strong>${r.phone}</strong> — ${r.ok ? "Sent" : "Failed"} ${r.httpStatus ? `(HTTP ${r.httpStatus})` : ""}<br/><span>${detail}</span>`;
+          resultsEl.appendChild(div);
+        });
+      } catch (err) {
+        const div = document.createElement("div");
+        div.className = "item fail";
+        div.textContent = `Error: ${err.message}`;
+        resultsEl.appendChild(div);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Send STK Push";
+      }
+    });
+  </script>
+</body>
+</html>
