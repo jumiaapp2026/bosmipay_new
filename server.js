@@ -7,9 +7,10 @@ const PORT = process.env.PORT || 3000;
 
 const ENDPOINT =
   process.env.BOSMI_ENDPOINT ||
-  "https://api.bosmi.org/bsmpay/stkpushquery/v3/processrequest";
+  "https://pay.bosmi.org/api/apps/initiate/v1/stkpush";
 
-// Structured logger that writes directly to stdout/stderr for Render Logs
+const PHONE_FORMAT = (process.env.BOSMI_PHONE_FORMAT || "local").toLowerCase();
+
 function log(level, message, meta = {}) {
   const entry = {
     time: new Date().toISOString(),
@@ -25,10 +26,25 @@ function log(level, message, meta = {}) {
   }
 }
 
+function formatPhone(phone) {
+  const digits = phone.replace(/\D/g, "");
+  if (PHONE_FORMAT === "intl") {
+    if (digits.startsWith("254")) return digits;
+    if (/^0[17]\d{8}$/.test(digits)) return `254${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+function summarizeResponse(parsed) {
+  if (typeof parsed === "string") {
+    return parsed.replace(/\s+/g, " ").trim().slice(0, 220);
+  }
+  return parsed;
+}
+
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
-// Log every incoming request
 app.use((req, res, next) => {
   const start = Date.now();
   res.on("finish", () => {
@@ -42,12 +58,11 @@ app.use((req, res, next) => {
   next();
 });
 
-// Health check endpoint for Render
 app.get("/health", (_req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({ status: "ok", endpoint: ENDPOINT, timestamp: new Date().toISOString() });
 });
 
-async function sendStkPush(phone, amount) {
+async function sendStkPush(rawPhone, amount) {
   const apiKey = process.env.BOSMI_API_KEY;
   const username = process.env.BOSMI_USERNAME;
   const email = process.env.BOSMI_EMAIL;
@@ -58,6 +73,7 @@ async function sendStkPush(phone, amount) {
     );
   }
 
+  const phone = formatPhone(rawPhone);
   const payload = {
     api_key: apiKey,
     username,
@@ -88,33 +104,37 @@ async function sendStkPush(phone, amount) {
       parsed = rawText;
     }
 
+    const summary = summarizeResponse(parsed);
+
     if (!response.ok) {
       log("error", "Bosmi STK API returned non-OK status", {
+        endpoint: ENDPOINT,
         phone,
         amount,
         httpStatus: response.status,
-        response: parsed,
+        response: summary,
       });
       return {
         phone,
         ok: false,
         httpStatus: response.status,
-        response: parsed,
+        response: summary,
       };
     }
 
     log("info", "Bosmi STK push accepted", {
+      endpoint: ENDPOINT,
       phone,
       amount,
       httpStatus: response.status,
-      response: parsed,
+      response: summary,
     });
 
     return {
       phone,
       ok: true,
       httpStatus: response.status,
-      response: parsed,
+      response: summary,
     };
   } catch (err) {
     const errorMessage =
@@ -123,6 +143,7 @@ async function sendStkPush(phone, amount) {
         : err.message;
 
     log("error", "Bosmi STK push request failed", {
+      endpoint: ENDPOINT,
       phone,
       amount,
       error: errorMessage,
@@ -159,20 +180,18 @@ app.post("/api/stk-push", async (req, res) => {
 
     if (phones.length === 0) {
       log("error", "Validation failed: no phone numbers provided");
-      return res
-        .status(400)
-        .json({ error: "Enter at least one phone number." });
+      return res.status(400).json({ error: "Enter at least one phone number." });
     }
 
     const results = [];
     for (const phone of phones) {
-      if (!/^0[17]\d{8}$/.test(phone)) {
+      if (!/^(0[17]\d{8}|254[17]\d{8})$/.test(phone)) {
         log("error", "Validation failed: invalid phone format", { phone });
         results.push({
           phone,
           ok: false,
           httpStatus: null,
-          error: "Invalid format. Use 07XXXXXXXX or 01XXXXXXXX.",
+          error: "Invalid format. Use 07XXXXXXXX, 01XXXXXXXX, or 2547/2541XXXXXXXX.",
         });
         continue;
       }
@@ -180,7 +199,6 @@ app.post("/api/stk-push", async (req, res) => {
       const result = await sendStkPush(phone, amount);
       results.push(result);
 
-      // Small delay between sequential requests
       if (phones.length > 1) {
         await new Promise((r) => setTimeout(r, 800));
       }
@@ -196,7 +214,6 @@ app.post("/api/stk-push", async (req, res) => {
   }
 });
 
-// Global error handler
 app.use((err, _req, res, _next) => {
   log("error", "Express error handler caught error", {
     error: err.message,
@@ -205,9 +222,11 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: "Internal server error" });
 });
 
-// Graceful shutdown for Render deploys
 const server = app.listen(PORT, () => {
-  log("info", `Server listening on port ${PORT}`, { endpoint: ENDPOINT });
+  log("info", `Server listening on port ${PORT}`, {
+    endpoint: ENDPOINT,
+    phoneFormat: PHONE_FORMAT,
+  });
 });
 
 function shutdown(signal) {
